@@ -2,43 +2,76 @@ name: CI - Android
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
-#test lagi
+    branches: [main]
+  workflow_dispatch:
+
+# Dibutuhkan agar langkah Release boleh membuat release dan mengunggah APK.
+permissions:
+  contents: write
+
 jobs:
   build:
-    runs-on: ubuntu-latest
-#    env:
-#      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
     steps:
-      
-#      - name : Test Build
-#        uses: QiubyZ/kivy-build@v1
-#        with:
-#          buildozer_cmd: |
-#            echo 'yes' | buildozer -v android debug
-      - name: Check Dir
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      - name: Pasang Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Pasang Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Pasang dependensi sistem
         run: |
-          cd ${{ github.workspace }}
-          ls -l -a
-        
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf automake libtool pkg-config build-essential ccache cmake \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 libffi-dev libssl-dev
+
+      - name: Cache buildozer (SDK, NDK, hasil build)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      - name: Pasang buildozer
+        run: |
+          python -m pip install --upgrade pip
+          pip install buildozer "cython==0.29.36" virtualenv
+
       - name: Build APK
-        uses: digreatbrian/buildozer-action@v2
-        
-        with:     
-          python-version: 3.8
-          buildozer-cmd: buildozer -v android debug
-          work-dir: ${{ github.workspace }}
-          
-      - name: Buat Rilis Baru
+        run: buildozer -v android debug
+
+      - name: Simpan APK sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-apk
+          path: bin/*.apk
+          if-no-files-found: error
+
+      - name: Baca versi aplikasi
+        id: ver
+        run: echo "v=$(grep -oP '__version__ = "\K[^"]+' main.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Buat Release (hanya saat push ke main)
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1
-          name: Clock #Test Release
-          files: ${{ github.workspace }}/bin/*.apk  
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Clock v${{ steps.ver.outputs.v }}
+          files: bin/*.apk
           draft: false
           prerelease: false
-          generate_release_notes: false 
